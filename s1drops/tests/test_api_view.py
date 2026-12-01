@@ -9,7 +9,7 @@ import xarray as xr
 from fastapi.testclient import TestClient
 
 from s1drops.api import auth, main, photos, view
-from s1drops.app import accounts
+from s1drops.app import accounts, basemap
 from s1drops.cube import registry
 from s1drops.cube.cache import write_cube
 
@@ -55,6 +55,7 @@ def cache(tmp_path_factory):
 def client(cache, tmp_path, monkeypatch):
     monkeypatch.setenv("S1DROPS_DB_PATH", str(tmp_path / "app.db"))
     monkeypatch.setenv("S1DROPS_CACHE_DIR", str(cache))
+    monkeypatch.setattr(basemap, "dark_osm", lambda *a: None)       # offline
     people = {"tok-val": ("u-val", "val@example.org"), "tok-rev": ("u-rev", "rev@example.org"),
               "tok-new": ("u-new", "new@example.org")}
 
@@ -230,3 +231,38 @@ def test_report_photos_only_from_your_own_job(monkeypatch):
     assert photos.for_report("j1", "me", (5, 6), 0, 0)["after"]["candidates"][0]["date"] == "2023-08-01"
     assert photos.for_report("j1", "someone", (5, 6), 0, 0) is None
     assert photos.for_report("j1", "me", (1, 1), 0, 0) is None      # fetched for another place
+
+
+def test_the_list_shows_the_dates_the_chart_shows(client):
+    """The listed dates and the chart's event are one thing to a reader, so both
+    (and the downloads) carry the detected drop's dates."""
+    import csv
+    import io
+
+    item = client.get("/api/areas/testtown_100m/changes", headers=client.h("tok-val")).json()["items"][0]
+    at = client.get(f"/api/areas/testtown_100m/at?lat={item['lat']}&lon={item['lon']}", headers=client.h("tok-val")).json()
+    ev = next(e for e in at["events"] if e["isDrop"])
+    assert (item["dateBefore"], item["dateAfter"]) == (ev["start"], ev["end"])
+    assert (at["listed"]["dateBefore"], at["listed"]["dateAfter"]) == (ev["start"], ev["end"])
+    assert item["when"] == ev["when"]
+    r = client.get("/api/areas/testtown_100m/download/changes.csv", headers=client.h("tok-val"))
+    row = next(csv.DictReader(io.StringIO(r.text)))
+    assert (row["date_before"], row["date_after"]) == (ev["start"], ev["end"])
+
+
+def test_shown_dates_never_move_what_a_verdict_is_matched_on():
+    from s1drops.app import findings
+
+    c = {"row": 1, "col": 1, "date_before": "2024-05-30", "date_after": "2024-06-11"}
+    day = lambda s: np.datetime64(s, "D")  # noqa: E731
+    evts = [findings.Event(day("2024-04-12"), day("2024-05-25"), -4.0, 2, 3)]
+    shown = view._with_dates(c, evts)
+    assert (shown["shown_before"], shown["shown_after"]) == ("2024-04-12", "2024-05-25")
+    assert view.target_json(shown)["date_after"] == "2024-06-11"
+    far = [findings.Event(day("2022-01-01"), day("2022-01-13"), -4.0, 2, 3)]
+    assert view._with_dates(c, far) is c
+
+
+def test_area_names_in_the_report():
+    assert view._area_name("Nairobi_100m") == "Nairobi, 100 m"
+    assert view._area_name("test_town") == "Test Town"

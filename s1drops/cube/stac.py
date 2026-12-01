@@ -39,6 +39,17 @@ def open_catalog(url: str = CATALOG_URL) -> pystac_client.Client:
     return pystac_client.Client.open(url)
 
 
+def _drop_preview_roles(item, bands: Sequence[str]) -> None:
+    """Keep the requested bands loadable: newer scenes tag the VH file "overview" as
+    well as "data", and odc.stac leaves out every asset with a preview role ("No such
+    band/alias: vh")."""
+    for b in bands:
+        asset = item.assets.get(b)
+        roles = getattr(asset, "roles", None)
+        if roles and "data" in roles:
+            asset.roles = [r for r in roles if r not in ("overview", "thumbnail")]
+
+
 def search_items(
     bbox_ll: Bbox,
     start: str,
@@ -57,6 +68,7 @@ def search_items(
     metas: List[ItemMeta] = []
     for it in search.items():
         p = it.properties
+        _drop_preview_roles(it, bands)
         metas.append(
             ItemMeta(
                 item=it,

@@ -9,6 +9,7 @@ the same answers for the same settings.
 """
 from __future__ import annotations
 
+import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ METHODS = ("pelt", "threshold")
 DIRECTIONS = ("drop", "rise", "both")
 LAYERS = ("hotspot", "basemap", "lcz")
 LIST_MAX = 30
+_DATES = ex._Store(48)      # lists' shown dates: small, and not worth evicting a map layer for
 
 
 class NotFound(LookupError):
@@ -171,7 +173,8 @@ def _land(code) -> str:
 
 
 def change_json(c: Dict, *, min_change: float, cache_dir, rating=None, summary=None) -> Dict:
-    before, after = c.get("date_before"), c.get("date_after")
+    before = c.get("shown_before") or c.get("date_before")
+    after = c.get("shown_after") or c.get("date_after")
     drop = -abs(float(c["drop_db"]))
     out = {
         "rank": c["rank"], "lat": c["lat"], "lon": c["lon"], "row": c["row"], "col": c["col"],
@@ -187,6 +190,49 @@ def change_json(c: Dict, *, min_change: float, cache_dir, rating=None, summary=N
     return out
 
 
+def _detected(a: Area, v: View, d: Detect, idx, area, start, end):
+    """(series, detection results) for a change area, or for one cell (cached)."""
+    cube = a.cube
+    res = float(cube.attrs.get("resolution", 100.0))
+    window = 1 if (res <= 50 and d.neighborhood) else 0
+    params = (dict(sensitivity=d.sensitivity, min_drop_db=v.min_change, direction=d.direction)
+              if d.method == "pelt" else dict(window=d.window, min_drop_db=v.min_change, direction=d.direction))
+    where = tuple(sorted(area["cells"])) if area is not None else (idx, window)
+
+    def detect():
+        ser = (logic.select_area_series(cube, area["cells"], v.pol, v.orbit) if area is not None
+               else logic.select_series(cube, idx[0], idx[1], v.pol, v.orbit, window=window))
+        return ser, logic.run_detection(ser, start=start, end=end, method=d.method, **params)
+
+    return ex._reuse(("detect", a.entry.key, a.entry.created_at, where, v.pol, v.orbit, start, end, d.method,
+                      tuple(sorted(params.items()))), detect)
+
+
+def _with_dates(c: Dict, events) -> Dict:
+    """The change with the dates to show: its drop as the chart, the photo search
+    and the report date it. The listed dates come from each cell's strongest track
+    and can be weeks off; they stay as they are for matching verdicts."""
+    e = findings.event_near(events, c.get("date_after"), validation.MATCH_DAYS)
+    return c if e is None else dict(c, shown_before=str(e.start), shown_after=str(e.end))
+
+
+def dated(a: Area, v: View, found: Sequence[Dict], start, end) -> List[Dict]:
+    """`found` with the dates to show (default detection settings)."""
+    d = Detect()
+
+    def dates():
+        out = []
+        for c in found:
+            _, results = _detected(a, v, d, (c["row"], c["col"]), c if c.get("cells") else None, start, end)
+            e = findings.event_near(findings.events(results), c.get("date_after"), validation.MATCH_DAYS)
+            out.append(None if e is None else (str(e.start), str(e.end)))
+        return out
+
+    key = _hot_key(a, v, start, end) + ("dates", v.min_change, v.min_area, v.by_pixel, str(v.box), len(found))
+    return [dict(c, shown_before=s[0], shown_after=s[1]) if s else c
+            for c, s in zip(found, ex._reuse(key, dates, store=_DATES))]
+
+
 def records(a: Area, user) -> List[validation.Record]:
     return validation.for_cube(a.cube, user)
 
@@ -199,7 +245,7 @@ def changes(a: Area, v: View, user, cache_dir, limit: int = LIST_MAX) -> Dict:
     res = float(a.cube.attrs.get("resolution", 100.0))
     cell_ha = res * res / 10_000.0
     rows = []
-    for c in found[:limit]:
+    for c in dated(a, v, found[:limit], start, end):
         sm = validation.summarise(recs, c) if recs else None
         tracks = confidence.tracks_from_steps(track_drops, c, v.min_change) if track_drops is not None else None
         rating = confidence.rate(c, v.min_change, tracks, sm, True)
@@ -262,26 +308,12 @@ def place_at(a: Area, v: View, d: Detect, lat: float, lon: float, user, cache_di
     area = found[labels[idx]] if labels is not None and labels[idx] >= 0 else None
     picked = area or next((c for c in found[:LIST_MAX] if (c["row"], c["col"]) == idx), None)
 
-    res = float(cube.attrs.get("resolution", 100.0))
-    window = 1 if (res <= 50 and d.neighborhood) else 0
-    params = (dict(sensitivity=d.sensitivity, min_drop_db=v.min_change, direction=d.direction)
-              if d.method == "pelt" else dict(window=d.window, min_drop_db=v.min_change, direction=d.direction))
-    where = tuple(sorted(area["cells"])) if area is not None else (idx, window)
-
-    def detect():
-        ser = (logic.select_area_series(cube, area["cells"], v.pol, v.orbit) if area is not None
-               else logic.select_series(cube, idx[0], idx[1], v.pol, v.orbit, window=window))
-        return ser, logic.run_detection(ser, start=start, end=end, method=d.method, **params)
-
-    det_key = ("detect", a.entry.key, a.entry.created_at, where, v.pol, v.orbit, start, end, d.method,
-               tuple(sorted(params.items())))
-    series, results = ex._reuse(det_key, detect)
+    series, results = _detected(a, v, d, idx, area, start, end)
     events = findings.events(results)
     # As in Explore: a change picked from the list is always among the detected
     # changes, even when this place's stricter detector doesn't flag it alone.
-    if picked and picked.get("date_after") and not any(
-            e.is_drop and abs((e.end - np.datetime64(picked["date_after"][:10], "D"))
-                              / np.timedelta64(1, "D")) <= validation.MATCH_DAYS for e in events):
+    if picked and picked.get("date_after") and not findings.event_near(
+            events, picked["date_after"], validation.MATCH_DAYS):
         seen_total = (confidence.tracks_from_steps(track_drops, picked, v.min_change)
                       if track_drops is not None else None) or (1, 1)
         events = sorted(events + [findings.Event(
@@ -330,12 +362,15 @@ def at(a: Area, v: View, d: Detect, lat: float, lon: float, user, cache_dir) -> 
     cube, idx, area, picked, events, sig = a.cube, p["idx"], p["area"], p["picked"], p["events"], p["signal"]
     rating, summary, recs, target, photo = p["rating"], p["summary"], p["records"], p["target"], p["photo"]
     mine_id = user.id if user else -1
+    shown = _with_dates(picked, events) if picked is not None else None
+    if area is not None:
+        area = _with_dates(area, events)
     return {
         "cell": [int(idx[0]), int(idx[1])], "lat": p["lat"], "lon": p["lon"],
         "land": p["land"], "place": p["place"], "start": p["start"], "end": p["end"],
         "area": (dict(change_json(area, min_change=v.min_change, cache_dir=cache_dir),
                       outline=logic.area_outline(cube, area["cells"])) if area is not None else None),
-        "listed": (change_json(picked, min_change=v.min_change, cache_dir=cache_dir, rating=rating, summary=summary)
+        "listed": (change_json(shown, min_change=v.min_change, cache_dir=cache_dir, rating=rating, summary=summary)
                    if picked is not None else None),
         "rating": _rating(rating),
         "events": [{
@@ -366,6 +401,12 @@ def share_link(a: Area, lat: float, lon: float, start, end) -> str:
     return f"{PAGE_URL}#{area_id(a.entry.key)}/{lat:.5f},{lon:.5f}/{start},{end}"
 
 
+def _area_name(name: str) -> str:
+    """"Nairobi_100m" -> "Nairobi, 100 m" (the report's subtitle)."""
+    m = re.fullmatch(r"(.+?)_(\d+)m", name)
+    return f"{m[1].replace('_', ' ').title()}, {m[2]} m" if m else name.replace("_", " ").title()
+
+
 def report_pdf(a: Area, v: View, d: Detect, lat: float, lon: float, user, cache_dir,
                photos: Optional[Dict] = None) -> Tuple[bytes, str]:
     """The one-page case sheet for the listed change at this place (the old
@@ -380,9 +421,9 @@ def report_pdf(a: Area, v: View, d: Detect, lat: float, lon: float, user, cache_
     hot, _, start, end = hotspot(a, v)
     res = float(a.cube.attrs.get("resolution", 100.0))
     pdf = report.build(
-        place=p["place"] or "", area_name=a.entry.name.replace("_", " ").title(), c=c, rating=p["rating"],
+        place=p["place"] or "", area_name=_area_name(a.entry.name), c=c, rating=p["rating"],
         events=p["events"], signal=p["signal"], min_change=v.min_change, cube=a.cube, mag=hot[0], resolution=res,
-        land_use=p["land"], link=share_link(a, c["lat"], c["lon"], start, end), photos=photos,
+        land_use=p["land"], cache_dir=cache_dir, link=share_link(a, c["lat"], c["lon"], start, end), photos=photos,
         verdicts=validation.matching(p["records"], c))
     name = ((p["place"] or "site").split(",")[0]).strip()
     slug = ex._slug(f"{a.entry.name}_{name}_{(c.get('date_after') or '')[:7]}")
@@ -405,6 +446,8 @@ def area_download(a: Area, v: View, item: str, user, cache_dir) -> Tuple[str, st
     kw = dict(min_change=v.min_change, track_drops=track_drops, summaries=summaries, show_verdicts=True,
               cache_dir=cache_dir)
     tag = f"{ex._slug(a.entry.name)}_{start}_{end}"
+    if item.startswith("changes."):
+        found = dated(a, v, found, start, end)
     if item == "changes.csv":
         return downloads.changes_csv(found, **kw), f"{tag}_changes.csv", "text/csv"
     if item == "changes.geojson":

@@ -81,6 +81,11 @@ def name_from_result(r: dict, lat: float, lon: float) -> str:
     return ", ".join(p for p in (local, area) if p)
 
 
+def near(place: str) -> str:
+    """"near X" for a title, whether or not the name already says so."""
+    return place if place.startswith("near ") else f"near {place}"
+
+
 def _cache(cache_dir) -> Dict[str, str]:
     d = str(cache_dir)
     if d not in _caches:

@@ -29,8 +29,7 @@ def _tags(path: str, query: str, base: str) -> str:
     if link and "lat" in link:
         cache_dir = os.environ.get("S1DROPS_CACHE_DIR", "./cache")
         place = places.cached(cache_dir, link["lat"], link["lon"])
-        title = f"Detected change near {place}" if place else "Detected change"
-        title = title.replace("near near ", "near ")
+        title = f"Detected change {places.near(place)}" if place else "Detected change"
         desc = ("A lasting drop in the satellite radar signal, a possible sign that "
                 "buildings were removed. Open it to see the signal over time, satellite "
                 "photos and what validators found.")

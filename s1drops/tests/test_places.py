@@ -62,3 +62,8 @@ def test_lookup_failure_returns_none_and_is_not_cached(tmp_path, monkeypatch):
     monkeypatch.setattr(places, "_caches", {})
     assert places.lookup(tmp_path, 1.0, 2.0) is None
     assert places.cached(tmp_path, 1.0, 2.0) is None
+
+
+def test_near_is_said_once():
+    assert places.near("near Kware, Nairobi") == "near Kware, Nairobi"
+    assert places.near("Soweto East, Nairobi") == "near Soweto East, Nairobi"

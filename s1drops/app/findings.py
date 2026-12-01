@@ -86,6 +86,16 @@ def _event(cluster, total) -> Event:
     )
 
 
+def event_near(evts: Sequence[Event], date_after: Optional[str], max_days: int) -> Optional[Event]:
+    """The drop dated nearest `date_after`, if one is within `max_days` of it."""
+    if not date_after:
+        return None
+    day = np.datetime64(str(date_after)[:10], "D")
+    gap = lambda e: abs((e.end - day) / np.timedelta64(1, "D"))  # noqa: E731
+    near = min((e for e in evts if e.is_drop), key=gap, default=None)
+    return near if near is not None and gap(near) <= max_days else None
+
+
 def to_pct(delta_db) -> np.ndarray:
     """dB difference -> % of the reference power (0 dB = 100%)."""
     return 100.0 * np.power(10.0, np.asarray(delta_db, dtype="float64") / 10.0)
