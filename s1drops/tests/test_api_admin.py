@@ -218,3 +218,14 @@ def test_old_address_forwards_to_space4all(client):
     assert client.get("/auth/login", follow_redirects=False).headers["location"].endswith("/tools/demolitions/")
     assert client.get("/api/nothing-here").status_code == 404
     assert client.get("/api/health").json() == {"ok": True}
+
+
+def test_clear_the_update_history(client):
+    """Clearing empties the list in the Admin tab but keeps when the last update
+    ran, so the monthly schedule doesn't start one straight away."""
+    from s1drops.cube import refresh
+    refresh._save_state(client.cache, {"last_run": 123.0, "history": [{"at": 123.0, "trigger": "monthly", "results": ["x"]}]})
+    assert client.post("/api/admin/updates/clear", headers=client.h("tok-val")).status_code == 403
+    assert client.post("/api/admin/updates/clear", headers=client.h("tok-adm")).json() == {"ok": True}
+    assert refresh.load_state(client.cache) == {"last_run": 123.0, "history": []}
+    assert client.get("/api/admin/status", headers=client.h("tok-adm")).json()["updates"] == []

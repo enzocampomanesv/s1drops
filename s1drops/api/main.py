@@ -427,6 +427,14 @@ def admin_update_now(_: Caller = Depends(admin)):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@app.post("/api/admin/updates/clear")
+def admin_updates_clear(_: Caller = Depends(admin)):
+    from ..cube import refresh
+
+    refresh.clear_history(cache_dir())
+    return {"ok": True}
+
+
 @app.delete("/api/areas/{key}")
 def admin_delete_area(key: str, confirm: str = Query(""), _: Caller = Depends(admin)):
     try:

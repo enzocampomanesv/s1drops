@@ -149,6 +149,14 @@ def update_all(cache_dir, *, today: Optional[date] = None, progress: Progress = 
     return results
 
 
+def clear_history(cache_dir) -> None:
+    """Empties the list of past updates (Admin tab). When the last one ran is kept:
+    the schedule goes by it."""
+    state = load_state(cache_dir)
+    state["history"] = []
+    _save_state(cache_dir, state)
+
+
 def load_state(cache_dir) -> Dict:
     try:
         return json.loads((Path(cache_dir) / STATE_NAME).read_text(encoding="utf-8"))
