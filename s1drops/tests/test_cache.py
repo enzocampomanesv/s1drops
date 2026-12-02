@@ -191,3 +191,23 @@ def test_cache_key_10m_and_100m_distinct():
     assert k100 == "lagos_2024-01-01_2025-01-01_nm"      # unchanged from v1
     assert k10 == "lagos_2024-01-01_2025-01-01_nm10"
     assert k100 != k10                                    # no filename collision
+
+def test_rewriting_a_store_with_a_layer_added_later(tmp_path):
+    """A land-use layer added to a store afterwards has its own chunks; the
+    monthly update reads it, merges and writes a new store, which must work."""
+    import numpy as np
+    import xarray as xr
+    from s1drops.cube.cache import read_cube, write_cube
+    from s1drops.cube.manage import merge_time
+
+    t = np.array(["2024-01-01", "2024-01-13"], dtype="datetime64[ns]")
+    ds = xr.Dataset({"vv": (("time", "y", "x"), np.ones((2, 300, 300), "float32"))},
+                    coords={"time": t, "y": np.arange(300.0), "x": np.arange(300.0)})
+    write_cube(ds, tmp_path / "a.zarr")
+    xr.Dataset({"lcz": (("y", "x"), np.full((300, 300), 3, "int16"))}).to_zarr(
+        tmp_path / "a.zarr", mode="a", consolidated=False)
+    old = read_cube(tmp_path / "a.zarr")
+    new = ds.assign_coords(time=t + np.timedelta64(30, "D"))
+    write_cube(merge_time([old, new]), tmp_path / "b.zarr")
+    back = read_cube(tmp_path / "b.zarr")
+    assert back.sizes["time"] == 4 and int(back["lcz"].values[0, 0]) == 3

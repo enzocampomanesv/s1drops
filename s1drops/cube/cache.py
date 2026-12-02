@@ -95,6 +95,12 @@ def write_cube(cube: xr.Dataset, path: Path, chunks: Optional[dict] = None,
     # Planetary Computer, no re-read of the old zarr), and source handles are
     # released before the new store is written.
     encoded = _encode_orbit(cube).load().chunk(chunks or WRITE_CHUNKS)
+    # The chunk layout read from an earlier store must not override the new one: a
+    # variable stored with other chunks (e.g. a land-use layer added later) would
+    # make to_zarr refuse the write.
+    for var in encoded.variables.values():
+        var.encoding.pop("chunks", None)
+        var.encoding.pop("preferred_chunks", None)
     delay, last = 1.0, None
     for _ in range(retries):
         try:
