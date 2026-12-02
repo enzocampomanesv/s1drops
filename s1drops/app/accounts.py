@@ -5,12 +5,16 @@ Roles, least to most trusted:
   validator  can record verdicts on changes and see everyone's
   reviewer   validator + can veto any verdict, and export
   admin      reviewer + manages accounts, bakes cubes, imports reference data
+  superadmin admin + the only one who can make, change or remove admins, and
+             gets an email when someone asks for access (s1drops/app/mailer.py)
   disabled   account switched off; cannot sign in
 
 Accounts are keyed by email, so one person can use Google sign-in and/or a
 password on the same account. New accounts start as `pending` unless they come
 from an admin's invite link (which carries a role) or their email is listed in
-S1DROPS_ADMIN_EMAILS (bootstrap: the first admins).
+S1DROPS_ADMIN_EMAILS (bootstrap: the first admins). Emails listed in
+S1DROPS_SUPERADMIN_EMAILS are super-admins: from their first sign-in, and
+existing accounts are promoted when the app starts.
 
 Secrets never sit in the database in the clear: passwords are scrypt hashes and
 session/invite/reset tokens are stored as SHA-256 digests, so a copy of the
@@ -30,11 +34,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Dict, Iterator, List, Optional
 
-ROLES = ("pending", "validator", "reviewer", "admin", "disabled")
-APPROVED = ("validator", "reviewer", "admin")
+ROLES = ("pending", "validator", "reviewer", "admin", "superadmin", "disabled")
+APPROVED = ("validator", "reviewer", "admin", "superadmin")
+ADMINS = ("admin", "superadmin")    # only super-admins give, change or take these
 ROLE_LABELS = {
     "pending": "Waiting for approval", "validator": "Validator", "reviewer": "Reviewer",
-    "admin": "Admin", "disabled": "Disabled",
+    "admin": "Admin", "superadmin": "Super-admin", "disabled": "Disabled",
 }
 
 SESSION_COOKIE = "s1drops_session"
@@ -104,6 +109,7 @@ def connect() -> Iterator[sqlite3.Connection]:
                 con.executescript(validation.SCHEMA)
                 con.executescript(feedback.SCHEMA)
                 _migrate(con)
+                _promote_superadmins(con)
                 _initialised.add(path)
         yield con
         con.commit()
@@ -122,6 +128,14 @@ def _migrate(con) -> None:
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_firebase_uid ON users(firebase_uid)")
 
 
+def _promote_superadmins(con) -> None:
+    """Accounts listed in S1DROPS_SUPERADMIN_EMAILS become super-admins (once per
+    process, so at every start). A disabled account stays disabled."""
+    for email in superadmin_emails():
+        con.execute("UPDATE users SET role = 'superadmin' WHERE email = ? AND role NOT IN "
+                    "('superadmin', 'disabled')", (email,))
+
+
 @dataclass(frozen=True)
 class User:
     id: int
@@ -136,11 +150,15 @@ class User:
 
     @property
     def can_review(self) -> bool:
-        return self.role in ("reviewer", "admin")
+        return self.role in ("reviewer",) + ADMINS
 
     @property
     def is_admin(self) -> bool:
-        return self.role == "admin"
+        return self.role in ADMINS
+
+    @property
+    def is_superadmin(self) -> bool:
+        return self.role == "superadmin"
 
     @property
     def display(self) -> str:
@@ -157,9 +175,23 @@ def normalise_email(email: str) -> str:
     return (email or "").strip().lower()
 
 
-def admin_emails() -> set:
-    raw = os.environ.get("S1DROPS_ADMIN_EMAILS", "")
+def _listed(var: str) -> set:
+    raw = os.environ.get(var, "")
     return {normalise_email(e) for e in raw.replace(";", ",").split(",") if e.strip()}
+
+
+def admin_emails() -> set:
+    return _listed("S1DROPS_ADMIN_EMAILS")
+
+
+def superadmin_emails() -> set:
+    return _listed("S1DROPS_SUPERADMIN_EMAILS")
+
+
+def superadmins() -> List[User]:
+    """The super-admins (who are told about access requests)."""
+    with connect() as con:
+        return [_user(r) for r in con.execute("SELECT * FROM users WHERE role = 'superadmin'")]
 
 
 # ---- passwords ---------------------------------------------------------------
@@ -267,7 +299,10 @@ def find_by_email(email: str) -> Optional[User]:
 
 
 def _initial_role(email: str, role: Optional[str] = None) -> str:
-    return "admin" if normalise_email(email) in admin_emails() else (role or "pending")
+    email = normalise_email(email)
+    if email in superadmin_emails():
+        return "superadmin"
+    return "admin" if email in admin_emails() else (role or "pending")
 
 
 def sign_up(email: str, name: str, password: str, affiliation: str = "",
@@ -410,6 +445,8 @@ def preapprove(admin: User, email: str, role: str, name: str = "") -> User:
         raise ValueError("That email address doesn't look right.")
     if role not in APPROVED:
         raise ValueError("Choose validator, reviewer or admin.")
+    if role in ADMINS:
+        _require_superadmin(admin)
     with connect() as con:
         if con.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
             raise ValueError("This email already has an account: change its role in the list.")
@@ -424,6 +461,8 @@ def create_invite(admin: User, email: str, role: str) -> str:
     _require_admin(admin)
     if role not in APPROVED:
         raise ValueError("Invites must give an approved role.")
+    if role in ADMINS:
+        _require_superadmin(admin)
     email = normalise_email(email)
     if "@" not in email:
         raise ValueError("Enter a valid email address.")
@@ -514,6 +553,12 @@ def _require_admin(user: Optional[User]) -> None:
         raise NotAllowed("Only admins can do this.")
 
 
+def _require_superadmin(user: Optional[User]) -> None:
+    fresh = get_user(user.id) if user else None
+    if fresh is None or not fresh.is_superadmin:
+        raise NotAllowed("Only super-admins can make, change or remove admins.")
+
+
 def list_users() -> List[Dict]:
     with connect() as con:
         rows = con.execute(
@@ -527,8 +572,13 @@ def set_role(admin: User, user_id: int, role: str) -> None:
     _require_admin(admin)
     if role not in ROLES:
         raise ValueError(f"Unknown role {role!r}.")
-    if user_id == admin.id and role != "admin":
-        raise ValueError("You can't remove your own admin role.")
+    if user_id == admin.id:
+        if role != get_user(admin.id).role:
+            raise ValueError("You can't change your own role.")
+        return
+    target = get_user(user_id)
+    if role in ADMINS or (target is not None and target.role in ADMINS):
+        _require_superadmin(admin)
     with connect() as con:
         con.execute("UPDATE users SET role = ?, approved_by = ?, approved_at = ? WHERE id = ?",
                     (role, admin.id, time.time(), user_id))

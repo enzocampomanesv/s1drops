@@ -28,6 +28,14 @@ services:
       S1DROPS_DB_PATH: /data/db/app.db
       # These accounts are admins from their first sign-in (Space4All, verified email).
       S1DROPS_ADMIN_EMAILS: ${S1DROPS_ADMIN_EMAILS:-}
+      # Super-admins: only they make or remove admins; they get access-request emails.
+      S1DROPS_SUPERADMIN_EMAILS: ${S1DROPS_SUPERADMIN_EMAILS:-}
+      # Email (s1drops/app/mailer.py); nothing is sent without a user and password.
+      S1DROPS_SMTP_HOST: ${S1DROPS_SMTP_HOST:-smtp.gmail.com}
+      S1DROPS_SMTP_PORT: ${S1DROPS_SMTP_PORT:-465}
+      S1DROPS_SMTP_USER: ${S1DROPS_SMTP_USER:-}
+      S1DROPS_SMTP_PASSWORD: ${S1DROPS_SMTP_PASSWORD:-}
+      S1DROPS_MAIL_FROM: ${S1DROPS_MAIL_FROM:-}
       # Empty disables LCZ; set to /data/lcz/lcz_cog.tif once the file is on the host.
       S1DROPS_LCZ_PATH: ${S1DROPS_LCZ_PATH:-}
       S1DROPS_NATIVE10_MAX_KM2: ${S1DROPS_NATIVE10_MAX_KM2:-10}

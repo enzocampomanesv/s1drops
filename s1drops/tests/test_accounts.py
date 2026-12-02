@@ -7,6 +7,7 @@ from s1drops.app import accounts
 def db(tmp_path, monkeypatch):
     monkeypatch.setenv("S1DROPS_DB_PATH", str(tmp_path / "app.db"))
     monkeypatch.setenv("S1DROPS_ADMIN_EMAILS", "boss@example.org")
+    monkeypatch.setenv("S1DROPS_SUPERADMIN_EMAILS", "chief@example.org")
     accounts._fails.clear()
 
 
@@ -99,11 +100,50 @@ def test_only_admins_change_roles_and_not_their_own():
         accounts.set_role(u, u.id, "admin")
     accounts.set_role(admin, u.id, "validator")
     assert accounts.get_user(u.id).role == "validator"
-    with pytest.raises(ValueError, match="own admin"):
+    with pytest.raises(ValueError, match="own role"):
         accounts.set_role(admin, admin.id, "validator")
     # A demoted admin's stale session object can't keep acting as admin.
-    accounts.set_role(admin, u.id, "admin")
-    accounts.set_role(accounts.get_user(u.id), admin.id, "validator")
+    chief = accounts.sign_up("chief@example.org", "Chief", "correct horse battery")
+    accounts.set_role(chief, u.id, "admin")
+    accounts.set_role(chief, admin.id, "validator")
     with pytest.raises(accounts.NotAllowed):
         accounts.set_role(admin, u.id, "pending")
     assert [r["role"] for r in accounts.list_users()].count("admin") == 1
+
+
+def test_only_superadmins_make_change_or_remove_admins():
+    admin = _admin()
+    chief = accounts.sign_up("Chief@example.org", "Chief", "correct horse battery")
+    assert chief.role == "superadmin" and chief.is_admin and chief.is_superadmin and chief.can_review
+    assert accounts.ROLE_LABELS["superadmin"] == "Super-admin"
+    u = accounts.sign_up("ada@example.org", "Ada", "a long password")
+    accounts.set_role(admin, u.id, "reviewer")                 # admins still approve people
+    for role in ("admin", "superadmin"):
+        with pytest.raises(accounts.NotAllowed, match="super-admins"):
+            accounts.set_role(admin, u.id, role)
+    with pytest.raises(accounts.NotAllowed):                    # nor touch another admin
+        accounts.set_role(admin, chief.id, "disabled")
+    with pytest.raises(accounts.NotAllowed):
+        accounts.preapprove(admin, "zed@example.org", "admin")
+    with pytest.raises(accounts.NotAllowed):
+        accounts.create_invite(admin, "zed@example.org", "admin")
+    accounts.set_role(chief, u.id, "admin")
+    accounts.set_role(chief, u.id, "reviewer")
+    accounts.set_role(chief, admin.id, "disabled")
+    assert accounts.preapprove(chief, "zed@example.org", "admin").role == "admin"
+    with pytest.raises(ValueError, match="own role"):
+        accounts.set_role(chief, chief.id, "admin")
+    accounts.set_role(chief, chief.id, "superadmin")            # no change: fine
+    assert [s.email for s in accounts.superadmins()] == ["chief@example.org"]
+
+
+def test_listed_superadmins_are_promoted_at_start(tmp_path, monkeypatch):
+    accounts.sign_up("chief@example.org", "Chief", "correct horse battery")
+    gone = accounts.sign_up("gone@example.org", "Gone", "correct horse battery")
+    with accounts.connect() as con:
+        con.execute("UPDATE users SET role = 'admin' WHERE email = 'chief@example.org'")
+        con.execute("UPDATE users SET role = 'disabled' WHERE id = ?", (gone.id,))
+    monkeypatch.setenv("S1DROPS_SUPERADMIN_EMAILS", "chief@example.org, gone@example.org")
+    accounts._initialised.clear()                               # as at a restart
+    assert accounts.find_by_email("chief@example.org").role == "superadmin"
+    assert accounts.get_user(gone.id).role == "disabled"

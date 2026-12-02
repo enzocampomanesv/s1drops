@@ -61,7 +61,7 @@ def test_sign_in_is_checked(client, key):
     assert client.get("/api/me", headers=token(key[0], exp=int(time.time()) - 3600)).status_code == 401
     me = client.get("/api/me", headers=token(key[0])).json()
     assert me == {"email": "ada@example.org", "emailVerified": True, "role": None, "roleLabel": None, "approved": False,
-                  "name": "", "affiliation": "", "canReview": False, "isAdmin": False}
+                  "name": "", "affiliation": "", "canReview": False, "isAdmin": False, "isSuperAdmin": False}
 
 
 def test_asking_for_access_and_approval(client, key):
@@ -130,3 +130,34 @@ def test_migration_adds_the_column_to_an_old_database(tmp_path, monkeypatch):
     monkeypatch.setenv("S1DROPS_DB_PATH", str(path))
     assert accounts.space4all_user("uid-x", "x@example.org", True).role == "admin"
     assert accounts.space4all_user("uid-x", "", False).email == "x@example.org"
+
+
+def test_superadmins_are_emailed_about_new_access_requests(client, key, monkeypatch):
+    from s1drops.app import mailer
+    sent = []
+    monkeypatch.setattr(mailer, "send", lambda to, subject, body: sent.append((list(to), subject, body)) or True)
+    monkeypatch.setenv("S1DROPS_SUPERADMIN_EMAILS", "chief@example.org")
+    chief = token(key[0], uid="c1", email="chief@example.org")
+    r = client.post("/api/access", headers=chief, json={"name": "Chief", "reason": "Runs it"})
+    assert r.json()["roleLabel"] == "Super-admin" and sent == []          # not about themselves
+    assert client.get("/api/me", headers=chief).json()["isSuperAdmin"] is True
+    ada = token(key[0])
+    client.post("/api/access", headers=ada, json={"name": "Ada", "affiliation": "NGO", "reason": "Field checks"})
+    assert len(sent) == 1
+    to, subject, body = sent[0]
+    assert to == ["chief@example.org"] and subject == "Access request: Ada"
+    assert "ada@example.org" in body and "NGO" in body and "Field checks" in body
+    client.post("/api/access", headers=ada, json={"name": "Ada", "reason": "edited"})   # details again: no email
+    assert len(sent) == 1
+
+
+def test_mail_is_off_without_settings_and_never_raises(monkeypatch):
+    from s1drops.app import mailer
+    monkeypatch.delenv("S1DROPS_SMTP_USER", raising=False)
+    monkeypatch.delenv("S1DROPS_SMTP_PASSWORD", raising=False)
+    assert not mailer.enabled() and mailer.send(["a@example.org"], "s", "b") is False
+    monkeypatch.setenv("S1DROPS_SMTP_USER", "me@example.org")
+    monkeypatch.setenv("S1DROPS_SMTP_PASSWORD", "x")
+    monkeypatch.setenv("S1DROPS_SMTP_HOST", "127.0.0.1")
+    monkeypatch.setenv("S1DROPS_SMTP_PORT", "1")                       # nothing listens: logged, not raised
+    assert mailer.send(["a@example.org"], "s", "b") is False

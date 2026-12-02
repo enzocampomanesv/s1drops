@@ -13,11 +13,11 @@ import os
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from ..app import accounts, validation
+from ..app import accounts, mailer, validation
 from ..cube import list_cubes
 from . import photos as photo_jobs
 from . import admin as admin_work
@@ -79,6 +79,7 @@ def me(c: Caller = Depends(caller)):
         "affiliation": u.affiliation if u else "",
         "canReview": bool(u and u.approved and u.can_review),
         "isAdmin": bool(u and u.approved and u.is_admin),
+        "isSuperAdmin": bool(u and u.approved and u.is_superadmin),
     }
 
 
@@ -89,13 +90,16 @@ class AccessIn(BaseModel):
 
 
 @app.post("/api/access")
-def ask_for_access(body: AccessIn, c: Caller = Depends(caller)):
+def ask_for_access(body: AccessIn, tasks: BackgroundTasks, c: Caller = Depends(caller)):
     if not c.email_verified:
         raise HTTPException(status_code=403, detail="Verify your email first.")
     try:
         u = accounts.request_access(c.uid, c.email, body.name, body.affiliation, body.reason)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
+    if c.user is None and u.role == "pending":     # a new request, not edited details
+        tasks.add_task(mailer.access_request, [s.email for s in accounts.superadmins()],
+                       name=u.name, email=u.email, affiliation=u.affiliation, reason=body.reason)
     return {"role": u.role, "roleLabel": accounts.ROLE_LABELS[u.role], "approved": u.approved}
 
 
