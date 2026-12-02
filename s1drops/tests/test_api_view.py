@@ -55,7 +55,7 @@ def cache(tmp_path_factory):
 def client(cache, tmp_path, monkeypatch):
     monkeypatch.setenv("S1DROPS_DB_PATH", str(tmp_path / "app.db"))
     monkeypatch.setenv("S1DROPS_CACHE_DIR", str(cache))
-    monkeypatch.setattr(basemap, "dark_osm", lambda *a: None)       # offline
+    monkeypatch.setattr(basemap, "osm", lambda *a, **k: None)       # offline
     people = {"tok-val": ("u-val", "val@example.org"), "tok-rev": ("u-rev", "rev@example.org"),
               "tok-new": ("u-new", "new@example.org")}
 

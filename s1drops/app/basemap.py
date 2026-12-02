@@ -1,4 +1,4 @@
-"""OpenStreetMap tiles for the report's small map, darkened to match it.
+"""OpenStreetMap tiles for the report's small map (darkened for the dark report).
 
 Only a handful of tiles per report, with attribution on the map and an
 identifying User-Agent, and each tile is kept on disk for a month, as the OSM
@@ -52,8 +52,8 @@ def darken(rgb: np.ndarray) -> np.ndarray:
     return (np.clip(ground + (ink - ground) * t + tint, 0, 1) * 255).astype("uint8")
 
 
-def dark_osm(box: Tuple[float, float, float, float], cache_dir
-             ) -> Optional[Tuple[np.ndarray, Tuple[float, float, float, float]]]:
+def osm(box: Tuple[float, float, float, float], cache_dir, *, dark: bool = False
+        ) -> Optional[Tuple[np.ndarray, Tuple[float, float, float, float]]]:
     """(image, (left, bottom, right, top)) covering a Web Mercator box, or None."""
     west, south, east, north = box
     z = min(MAX_ZOOM, max(0, int(math.floor(math.log2(WORLD * MAX_ACROSS / max(east - west, 1.0))))))
@@ -68,4 +68,4 @@ def dark_osm(box: Tuple[float, float, float, float], cache_dir
     except Exception:  # noqa: BLE001 -- offline, refused or a bad tile: no base map
         return None
     left, top = cols[0] * size - WORLD / 2, WORLD / 2 - rows[0] * size
-    return darken(img), (left, top - len(rows) * size, left + len(cols) * size, top)
+    return (darken(img) if dark else img), (left, top - len(rows) * size, left + len(cols) * size, top)

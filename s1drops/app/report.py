@@ -24,13 +24,17 @@ import pandas as pd  # noqa: E402
 from . import basemap, confidence, findings, places, validation  # noqa: E402
 
 A4 = (8.27, 11.69)
-# Space4All's dark colours.
-GROUND, DEEP, LINE = "#0e1416", "#0b1012", "#3a484e"
-STRONG, INK, MUTED = "#f4f6f5", "#e8ecea", "#9aa6a6"
-DROP, TREND, PASS = "#f08a80", "#e3a857", "#74add1"
-MARK_COLOUR = {confidence.GOOD: "#9fd3a8", confidence.OK: "#f9a825",
-               confidence.WEAK: "#f08a80", confidence.NONE: "#9aa6a6"}
-OUTLINE = "#ffffbf"
+# White for printing and sharing; dark (Space4All's colours) for showing it on the site.
+LIGHT = dict(GROUND="white", DEEP="#f2f2f2", LINE="#cccccc", STRONG="#222222", INK="#222222",
+             MUTED="#666666", DROP="#d62728", SPAN="#d62728", SPAN_ALPHA=0.15, TREND="#1f77b4",
+             PASS="#888888", BAND="#9e9e9e", OUTLINE="#111111", HALO="white", MAPGROUND="#f2f2f2",
+             MARK={confidence.GOOD: "#2e7d32", confidence.OK: "#f9a825",
+                   confidence.WEAK: "#c62828", confidence.NONE: "#9e9e9e"})
+DARK = dict(GROUND="#0e1416", DEEP="#0b1012", LINE="#3a484e", STRONG="#f4f6f5", INK="#e8ecea",
+            MUTED="#9aa6a6", DROP="#f08a80", SPAN="#d73027", SPAN_ALPHA=0.35, TREND="#e3a857",
+            PASS="#74add1", BAND="#9aa6a6", OUTLINE="#ffffbf", HALO="#0b1012", MAPGROUND="#1a2226",
+            MARK={confidence.GOOD: "#9fd3a8", confidence.OK: "#f9a825",
+                  confidence.WEAK: "#f08a80", confidence.NONE: "#9aa6a6"})
 
 DISCLAIMER = (
     "How to read this: the Sentinel-1 radar satellites measure how strongly the ground "
@@ -46,19 +50,21 @@ def build(*, place: str, area_name: str, c: Dict, rating: "confidence.Rating",
           min_change: float, cube, mag: np.ndarray, resolution: float,
           land_use: str = "", link: str = "", photos: Optional[Dict] = None,
           verdicts: Sequence["validation.Record"] = (), fmt: str = "pdf",
-          cache_dir=None) -> bytes:
+          cache_dir=None, dark: bool = False) -> bytes:
     """The PDF (or, with fmt="png", a picture of the page) as bytes. `c` is the listed change (area or pixel), `mag` the drop
     layer shown inside the change's outline, `photos` the before/after result from the
-    photo panel, `cache_dir` where OpenStreetMap tiles are kept (None: no base map)."""
+    photo panel, `cache_dir` where OpenStreetMap tiles are kept (None: no base map),
+    `dark` the site's dark colours instead of white."""
+    P = DARK if dark else LIGHT
     fig = plt.figure(figsize=A4)
-    fig.patch.set_facecolor(GROUND)
+    fig.patch.set_facecolor(P["GROUND"])
     ev = _event_for(events, c.get("date_after"))
 
     # --- header -------------------------------------------------------------
     fig.text(0.06, 0.955, f"Detected change {places.near(place)}" if place else "Detected change",
-             fontsize=17, family="serif", color=STRONG, va="top")
+             fontsize=15, weight="bold", color=P["STRONG"], va="top")
     fig.text(0.06, 0.928, f"{area_name} · report made {date.today():%d %b %Y}",
-             fontsize=9, color=MUTED, va="top")
+             fontsize=9, color=P["MUTED"], va="top")
 
     # --- facts (left) ---------------------------------------------------------
     lines: List[tuple] = []
@@ -75,57 +81,57 @@ def build(*, place: str, area_name: str, c: Dict, rating: "confidence.Rating",
     lines.append(("Location", f"{c['lat']:.5f}, {c['lon']:.5f}"))
     y = 0.885
     for k, v in lines:
-        fig.text(0.06, y, k, fontsize=9, color=MUTED, va="top")
-        fig.text(0.19, y, v, fontsize=9.5, color=INK, va="top")
+        fig.text(0.06, y, k, fontsize=9, color=P["MUTED"], va="top")
+        fig.text(0.19, y, v, fontsize=9.5, color=P["INK"], va="top")
         y -= 0.024
 
     y -= 0.008
-    fig.text(0.06, y, "Confidence", fontsize=9, color=MUTED, va="top")
+    fig.text(0.06, y, "Confidence", fontsize=9, color=P["MUTED"], va="top")
     fig.text(0.19, y, f" {rating.label} ", fontsize=10, weight="bold", color="white",
              va="top", bbox=dict(boxstyle="round,pad=0.25", fc=rating.colour, ec="none"))
     y -= 0.03
     for f in rating.factors:
         fig.text(0.19, y, confidence.MARKS[f.level], fontsize=10, weight="bold",
-                 color=MARK_COLOUR[f.level], va="top")
+                 color=P["MARK"][f.level], va="top")
         body = textwrap.fill(f"{f.name}: {f.text}", 52)
-        fig.text(0.215, y, body, fontsize=8.5, color=INK, va="top")
+        fig.text(0.215, y, body, fontsize=8.5, color=P["INK"], va="top")
         y -= 0.02 * (body.count("\n") + 1)
 
     if verdicts:
         y -= 0.008
-        fig.text(0.06, y, "Verdicts", fontsize=9, color=MUTED, va="top")
+        fig.text(0.06, y, "Verdicts", fontsize=9, color=P["MUTED"], va="top")
         for line in _verdict_lines(verdicts):
             body = textwrap.fill(line, 54)
-            fig.text(0.19, y, body, fontsize=8.5, color=INK, va="top")
+            fig.text(0.19, y, body, fontsize=8.5, color=P["INK"], va="top")
             y -= 0.02 * (body.count("\n") + 1)
 
     # --- map (right) ------------------------------------------------------------
     ax_map = fig.add_axes([0.62, 0.66, 0.33, 0.25])
-    _drop_map(ax_map, cube, mag, c, resolution, cache_dir)
+    _drop_map(ax_map, cube, mag, c, resolution, cache_dir, P)
 
     # --- signal over time ---------------------------------------------------------
     ax = fig.add_axes([0.09, 0.42, 0.86, 0.17])      # legend below it ends ~0.37
-    _signal_chart(ax, signal, events, c, min_change)
+    _signal_chart(ax, signal, events, c, min_change, P)
 
     # --- photos -------------------------------------------------------------------
     if photos:
-        _photos(fig, photos)
+        _photos(fig, photos, P)
     else:
         fig.text(0.06, 0.29, "Satellite photos were not fetched for this report "
                              "(use “Get photos” in the app first to include them).",
-                 fontsize=8.5, color=MUTED, va="top", style="italic")
+                 fontsize=8.5, color=P["MUTED"], va="top", style="italic")
 
     # --- footer -------------------------------------------------------------------
     foot = textwrap.fill(DISCLAIMER, 125)      # small but light enough on the dark page
-    fig.text(0.06, 0.085, foot, fontsize=7, color=MUTED, va="top")
+    fig.text(0.06, 0.085, foot, fontsize=7, color=P["MUTED"], va="top")
     credits = (f"Contains modified Copernicus Sentinel data {date.today().year}. "
                "Map and place names © OpenStreetMap contributors.")
     if link:
         credits = f"Open this change in the app: {link}\n" + credits
-    fig.text(0.06, 0.035, credits, fontsize=7, color=MUTED, va="top")
+    fig.text(0.06, 0.035, credits, fontsize=7, color=P["MUTED"], va="top")
 
     buf = io.BytesIO()
-    fig.savefig(buf, format=fmt, dpi=110 if fmt == "png" else None, facecolor=GROUND)
+    fig.savefig(buf, format=fmt, dpi=110 if fmt == "png" else None, facecolor=P["GROUND"])
     plt.close(fig)
     return buf.getvalue()
 
@@ -158,7 +164,7 @@ def _verdict_lines(verdicts) -> List[str]:
     return out
 
 
-def _drop_map(ax, cube, mag, c, resolution, cache_dir=None):
+def _drop_map(ax, cube, mag, c, resolution, cache_dir=None, P=LIGHT):
     """The change on an OpenStreetMap base: its outline, and inside it only, how far
     the signal dropped (see-through, so the streets stay readable)."""
     from matplotlib.collections import LineCollection, PolyCollection
@@ -184,8 +190,9 @@ def _drop_map(ax, cube, mag, c, resolution, cache_dir=None):
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     west, east, south, north = cx - half_h * aspect, cx + half_h * aspect, cy - half_h, cy + half_h
 
-    ax.set_facecolor("#1a2226")
-    tiles = basemap.dark_osm((west, south, east, north), cache_dir) if cache_dir is not None else None
+    ax.set_facecolor(P["MAPGROUND"])
+    tiles = (basemap.osm((west, south, east, north), cache_dir, dark=P is DARK)
+             if cache_dir is not None else None)
     if tiles is not None:
         img, (l, b, r, t) = tiles
         ax.imshow(img, extent=(l, r, b, t), interpolation="bilinear", zorder=0)
@@ -200,69 +207,69 @@ def _drop_map(ax, cube, mag, c, resolution, cache_dir=None):
     inside = set(cells)
     edges = [(q[i], q[(i + 1) % 4]) for (r, k), q in quads.items()
              for i, (dr, dk) in enumerate(((-1, 0), (0, 1), (1, 0), (0, -1))) if (r + dr, k + dk) not in inside]
-    ax.add_collection(LineCollection(edges, colors="#0b1012", linewidths=3.4, capstyle="round", zorder=2))
-    ax.add_collection(LineCollection(edges, colors=OUTLINE, linewidths=1.7, capstyle="round", zorder=3))
+    ax.add_collection(LineCollection(edges, colors=P["HALO"], linewidths=3.4, capstyle="round", zorder=2))
+    ax.add_collection(LineCollection(edges, colors=P["OUTLINE"], linewidths=1.7, capstyle="round", zorder=3))
     ax.set_xlim(west, east); ax.set_ylim(south, north)
     ax.set_aspect("equal")
     ax.set_xticks([]); ax.set_yticks([])
     for s in ax.spines.values():
-        s.set_color(LINE)
-    ax.set_title("The change, darker red where the drop is stronger", fontsize=8, color=INK)
+        s.set_color(P["LINE"])
+    ax.set_title("The change, darker red where the drop is stronger", fontsize=8, color=P["INK"])
     # Web Mercator metres are stretched by 1/cos(latitude).
     km = (east - west) * np.cos(np.radians(float(c["lat"]))) / 1000
     ax.set_xlabel(f"about {km:.1f} km across · north up" + (" · © OpenStreetMap" if tiles is not None else ""),
-                  fontsize=7, color=MUTED)
+                  fontsize=7, color=P["MUTED"])
 
 
-def _signal_chart(ax, sig, events, c, min_change):
+def _signal_chart(ax, sig, events, c, min_change, P=LIGHT):
     x = [pd.Timestamp(d) for d in sig.dates]
     if sig.band:
-        ax.axhspan(*sig.band, color="#9aa6a6", alpha=0.16, lw=0)
+        ax.axhspan(*sig.band, color=P["BAND"], alpha=0.16, lw=0)
         ax.text(0.005, 0.97, "normal ups and downs", transform=ax.transAxes, fontsize=7,
-                color=MUTED, va="top")
-    ax.axhline(100, ls=":", lw=0.8, color=MUTED)
+                color=P["MUTED"], va="top")
+    ax.axhline(100, ls=":", lw=0.8, color=P["MUTED"])
     for e in events:
         if e.is_drop:
-            ax.axvspan(pd.Timestamp(e.start), pd.Timestamp(e.end), color="#d73027", alpha=0.35, lw=0)
-    ax.plot(x, sig.pct, ".", ms=3, color=PASS, label="Each satellite pass")
-    ax.plot(x, sig.trend, "-", lw=1.8, color=TREND, label="Overall trend")
+            ax.axvspan(pd.Timestamp(e.start), pd.Timestamp(e.end), color=P["SPAN"], alpha=P["SPAN_ALPHA"], lw=0)
+    ax.plot(x, sig.pct, ".", ms=3, color=P["PASS"], label="Each satellite pass")
+    ax.plot(x, sig.trend, "-", lw=1.8, color=P["TREND"], label="Overall trend")
     if c.get("date_after") and len(x):
         level = float(findings.to_pct(-abs(float(c["drop_db"]))))
         ax.plot([pd.Timestamp(c["date_after"]), max(x)], [level, level], ":", lw=1.6,
-                color=DROP, label=f"Drop in table (−{abs(float(c['drop_db'])):.1f} dB)")
+                color=P["DROP"], label=f"Drop in table (−{abs(float(c['drop_db'])):.1f} dB)")
     # Leave out the odd extreme pass (a ship, a wet roof) so the trend stays readable.
     pct = np.asarray(sig.pct, dtype="float64")
     top = max(150.0, float(np.nanpercentile(pct, 98)) * 1.15) if len(pct) else 150.0
     ax.set_ylim(0, top)
     ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:.0f}%"))
     ax.set_ylabel("Radar reflection\n(% of usual)", fontsize=8)
-    ax.set_facecolor(GROUND)
-    ax.yaxis.label.set_color(MUTED)
-    ax.tick_params(labelsize=7, colors=MUTED)
+    ax.set_facecolor(P["GROUND"])
+    ax.yaxis.label.set_color(P["MUTED"])
+    ax.tick_params(labelsize=7, colors=P["MUTED"])
     for s in ("left", "bottom"):
-        ax.spines[s].set_color(LINE)
-    ax.set_title("Radar signal over time", fontsize=9, color=INK, loc="left")
+        ax.spines[s].set_color(P["LINE"])
+    ax.set_title("Radar signal over time", fontsize=9, color=P["INK"], loc="left")
     ax.xaxis.set_major_formatter(matplotlib.dates.DateFormatter("%b %Y"))
     ax.legend(fontsize=7, loc="upper center", bbox_to_anchor=(0.5, -0.12), frameon=False,
-              ncol=3, labelcolor=INK)
+              ncol=3, labelcolor=P["INK"])
     for s in ("top", "right"):
         ax.spines[s].set_visible(False)
 
 
-def _photos(fig, photos):
+def _photos(fig, photos, P=LIGHT):
     for i, side in enumerate(("before", "after")):
         cands = photos[side].get("candidates", [])
         ax = fig.add_axes([0.06 + i * 0.46, 0.115, 0.42, 0.21])   # titles end ~0.34
         ax.set_xticks([]); ax.set_yticks([])
-        ax.set_facecolor(DEEP)
+        ax.set_facecolor(P["DEEP"])
         for s in ax.spines.values():
-            s.set_color(LINE)
+            s.set_color(P["LINE"])
         if not cands:
             ax.text(0.5, 0.5, f"No clear {side} photo found", ha="center", va="center",
-                    fontsize=8, color=MUTED, transform=ax.transAxes)
+                    fontsize=8, color=P["MUTED"], transform=ax.transAxes)
             continue
         cand = cands[photos.get(f"{side}_idx", 0) if photos.get(f"{side}_idx", 0) < len(cands)
                      else 0]
         ax.imshow(np.asarray(cand["rgb"]))
         ax.set_title(f"{side.capitalize()}: Sentinel-2, {cand['date']} "
-                     f"({cand['cloud'] * 100:.0f}% cloud)", fontsize=8, color=INK)
+                     f"({cand['cloud'] * 100:.0f}% cloud)", fontsize=8, color=P["INK"])

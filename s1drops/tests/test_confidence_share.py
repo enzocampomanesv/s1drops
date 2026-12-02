@@ -70,6 +70,16 @@ def test_report_is_a_one_page_pdf_without_names(tmp_path):
                                "after": {"candidates": []}, "before_idx": 0, "after_idx": 0})
     assert pdf.startswith(b"%PDF") and pdf.count(b"/Type /Page\n") <= 1
     assert b"Secret Person" not in pdf
+    dark = report.build(place="Test place", area_name="Test", c=c, rating=rating, events=[],
+                        signal=sig, min_change=2.5, cube=cube, mag=np.full((10, 10), 3.0),
+                        resolution=100.0, fmt="png", dark=True)
+    light = report.build(place="Test place", area_name="Test", c=c, rating=rating, events=[],
+                         signal=sig, min_change=2.5, cube=cube, mag=np.full((10, 10), 3.0),
+                         resolution=100.0, fmt="png")
+    from PIL import Image
+    import io
+    corner = lambda png: Image.open(io.BytesIO(png)).convert("RGB").getpixel((5, 5))  # noqa: E731
+    assert corner(light) == (255, 255, 255) and sum(corner(dark)) < 100
 
 
 def test_fast_pelt_matches_ruptures_exactly():
