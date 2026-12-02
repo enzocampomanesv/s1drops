@@ -61,7 +61,7 @@ def test_sign_in_is_checked(client, key):
     assert client.get("/api/me", headers=token(key[0], exp=int(time.time()) - 3600)).status_code == 401
     me = client.get("/api/me", headers=token(key[0])).json()
     assert me == {"email": "ada@example.org", "emailVerified": True, "role": None, "roleLabel": None, "approved": False,
-                  "name": "", "affiliation": "", "canReview": False, "isAdmin": False, "isSuperAdmin": False}
+                  "name": "", "affiliation": "", "canValidate": False, "canReview": False, "isAdmin": False, "isSuperAdmin": False}
 
 
 def test_asking_for_access_and_approval(client, key):

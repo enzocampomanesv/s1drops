@@ -77,6 +77,7 @@ def me(c: Caller = Depends(caller)):
         "approved": c.approved,
         "name": u.name if u else "",
         "affiliation": u.affiliation if u else "",
+        "canValidate": bool(u and u.can_validate),
         "canReview": bool(u and u.approved and u.can_review),
         "isAdmin": bool(u and u.approved and u.is_admin),
         "isSuperAdmin": bool(u and u.approved and u.is_superadmin),
@@ -530,7 +531,7 @@ class RoleIn(BaseModel):
 
 class AddUserIn(BaseModel):
     email: str = Field(..., min_length=3, max_length=200)
-    role: str = "validator"
+    role: str = "viewer"
     name: str = Field("", max_length=200)
 
 

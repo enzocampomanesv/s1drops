@@ -208,6 +208,8 @@ def for_cube(cube, viewer: Optional[accounts.User]) -> List[Record]:
 
     Approved users see user verdicts (including vetoed and superseded ones, for
     the history); admins also see reference records. Others see nothing.
+    Viewers see the verdicts without who recorded or vetoed them and without
+    their written notes (the evidence, confidence, date and link stay).
     """
     if viewer is None or not viewer.approved:
         return []
@@ -224,8 +226,11 @@ def for_cube(cube, viewer: Optional[accounts.User]) -> List[Record]:
         if not shape(rec.geometry).intersects(frame):
             continue
         rec.cells = cells_in_geometry(cube, rec.geometry)
-        if rec.cells:
-            out.append(rec)
+        if not rec.cells:
+            continue
+        if not viewer.can_validate and rec.user_id != viewer.id:
+            rec.user_name = rec.note = rec.vetoed_by_name = rec.veto_reason = ""
+        out.append(rec)
     return out
 
 
@@ -277,7 +282,7 @@ def record(user: accounts.User, cube, c: Dict, *, cube_key: str, verdict: str,
            evidence: Sequence[str] = (), link: str = "", event_date: str = "",
            confidence: str = "", note: str = "") -> int:
     """Store `user`'s verdict on candidate `c`; supersedes their earlier one on it."""
-    user = _require(user, lambda u: u.approved, "Only approved validators can do this.")
+    user = _require(user, lambda u: u.can_validate, "Only validators can record verdicts.")
     if verdict not in VERDICTS:
         raise ValueError("Choose a verdict.")
     evidence = [e for e in evidence if e in EVIDENCE]

@@ -137,6 +137,16 @@ def test_only_superadmins_make_change_or_remove_admins():
     assert [s.email for s in accounts.superadmins()] == ["chief@example.org"]
 
 
+def test_viewers_are_approved_but_do_not_validate():
+    admin = _admin()
+    u = accounts.sign_up("ada@example.org", "Ada", "a long password")
+    accounts.set_role(admin, u.id, "viewer")
+    v = accounts.get_user(u.id)
+    assert v.approved and not v.can_validate and not v.can_review and accounts.ROLE_LABELS["viewer"] == "Viewer"
+    assert accounts.get_user(admin.id).can_validate
+    assert accounts.preapprove(admin, "zed@example.org", "viewer").role == "viewer"
+
+
 def test_listed_superadmins_are_promoted_at_start(tmp_path, monkeypatch):
     accounts.sign_up("chief@example.org", "Chief", "correct horse battery")
     gone = accounts.sign_up("gone@example.org", "Gone", "correct horse battery")

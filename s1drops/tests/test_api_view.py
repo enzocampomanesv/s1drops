@@ -57,14 +57,14 @@ def client(cache, tmp_path, monkeypatch):
     monkeypatch.setenv("S1DROPS_CACHE_DIR", str(cache))
     monkeypatch.setattr(basemap, "osm", lambda *a, **k: None)       # offline
     people = {"tok-val": ("u-val", "val@example.org"), "tok-rev": ("u-rev", "rev@example.org"),
-              "tok-new": ("u-new", "new@example.org")}
+              "tok-new": ("u-new", "new@example.org"), "tok-view": ("u-view", "view@example.org")}
 
     def decode(token):
         uid, email = people[token]
         return {"sub": uid, "email": email, "email_verified": True}
 
     monkeypatch.setattr(auth, "decode_token", decode)
-    for tok, role in (("tok-val", "validator"), ("tok-rev", "reviewer")):
+    for tok, role in (("tok-val", "validator"), ("tok-rev", "reviewer"), ("tok-view", "viewer")):
         uid, email = people[tok]
         accounts.request_access(uid, email, tok, "", "testing")
         with accounts.connect() as con:
@@ -266,3 +266,27 @@ def test_shown_dates_never_move_what_a_verdict_is_matched_on():
 def test_area_names_in_the_report():
     assert view._area_name("Nairobi_100m") == "Nairobi, 100 m"
     assert view._area_name("test_town") == "Test Town"
+
+
+def test_viewers_see_verdicts_without_names_or_notes_and_record_none(client):
+    cube = _cube()
+    lat, lon = centre(cube, 5, 6)
+    v = client.h("tok-view")
+    me = client.get("/api/me", headers=v).json()
+    assert me["approved"] and me["roleLabel"] == "Viewer" and not me["canValidate"] and not me["canReview"]
+    assert client.get("/api/me", headers=client.h("tok-val")).json()["canValidate"]
+    p = client.get(f"/api/areas/testtown_100m/at?lat={lat}&lon={lon}", headers=v).json()
+    body = {"target": p["target"], "verdict": "demolition", "evidence": ["s2"], "confidence": "high",
+            "note": "Cleared by the city", "link": "https://news.example/x"}
+    r = client.post("/api/areas/testtown_100m/verdicts", json=body, headers=v)
+    assert r.status_code == 403 and "validators" in r.json()["detail"]
+    client.post("/api/areas/testtown_100m/verdicts", json=body, headers=client.h("tok-val"))
+    rid = client.get(f"/api/areas/testtown_100m/at?lat={lat}&lon={lon}", headers=v).json()["verdicts"][0]["id"]
+    client.post(f"/api/verdicts/{rid}/veto", json={"reason": "Wrong place"}, headers=client.h("tok-rev"))
+    seen = client.get(f"/api/areas/testtown_100m/at?lat={lat}&lon={lon}", headers=v).json()["verdicts"][0]
+    assert seen["userName"] == "" and seen["note"] == "" and seen["vetoedBy"] == "" and seen["vetoReason"] == ""
+    assert seen["evidence"] == ["Sentinel-2 photos (in this app)"] and seen["confidence"] == "high"
+    assert seen["link"] == "https://news.example/x" and seen["status"] == "vetoed"
+    full = client.get(f"/api/areas/testtown_100m/at?lat={lat}&lon={lon}", headers=client.h("tok-val")).json()["verdicts"][0]
+    assert full["userName"] and full["note"] == "Cleared by the city" and full["vetoReason"] == "Wrong place"
+    assert client.get("/api/verdicts/export?fmt=csv", headers=v).status_code == 403

@@ -2,6 +2,8 @@
 
 Roles, least to most trusted:
   pending    signed up (or signed in with Google) but not yet approved
+  viewer     uses the tool and sees verdicts, without who recorded them or
+             their notes; records none
   validator  can record verdicts on changes and see everyone's
   reviewer   validator + can veto any verdict, and export
   admin      reviewer + manages accounts, bakes cubes, imports reference data
@@ -34,11 +36,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Dict, Iterator, List, Optional
 
-ROLES = ("pending", "validator", "reviewer", "admin", "superadmin", "disabled")
-APPROVED = ("validator", "reviewer", "admin", "superadmin")
+ROLES = ("pending", "viewer", "validator", "reviewer", "admin", "superadmin", "disabled")
+APPROVED = ("viewer", "validator", "reviewer", "admin", "superadmin")
 ADMINS = ("admin", "superadmin")    # only super-admins give, change or take these
 ROLE_LABELS = {
-    "pending": "Waiting for approval", "validator": "Validator", "reviewer": "Reviewer",
+    "pending": "Waiting for approval", "viewer": "Viewer", "validator": "Validator", "reviewer": "Reviewer",
     "admin": "Admin", "superadmin": "Super-admin", "disabled": "Disabled",
 }
 
@@ -147,6 +149,11 @@ class User:
     @property
     def approved(self) -> bool:
         return self.role in APPROVED
+
+    @property
+    def can_validate(self) -> bool:
+        """Records verdicts (and sees who recorded each one, and their notes)."""
+        return self.approved and self.role != "viewer"
 
     @property
     def can_review(self) -> bool:
@@ -444,7 +451,7 @@ def preapprove(admin: User, email: str, role: str, name: str = "") -> User:
     if "@" not in email or " " in email:
         raise ValueError("That email address doesn't look right.")
     if role not in APPROVED:
-        raise ValueError("Choose validator, reviewer or admin.")
+        raise ValueError("Choose viewer, validator, reviewer or admin.")
     if role in ADMINS:
         _require_superadmin(admin)
     with connect() as con:
